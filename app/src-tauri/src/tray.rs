@@ -13,7 +13,7 @@ use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::runner::{Runner, State};
+use crate::runner::{Caller, Runner, State};
 
 pub const MAIN_WINDOW: &str = "main";
 
@@ -45,8 +45,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         (Image::from_bytes(OFF_16)?, Image::from_bytes(ON_16)?)
     };
 
-    let state = app.state::<Runner>().status().state;
-    let (label, enabled) = toggle_item(state);
+    let snap = app.state::<Runner>().status();
+    let state = snap.state;
+    let (label, enabled) = toggle_item(state, snap.locked);
     let toggle = MenuItem::with_id(app, ITEM_TOGGLE, label, enabled, None::<&str>)?;
     let show = MenuItem::with_id(app, ITEM_SHOW, "Pencereyi göster", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
@@ -78,7 +79,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
 /// Durum değişince ikon, ipucu ve Başlat/Durdur öğesini günceller. Tepsi yoksa bir şey yapmaz.
 /// Herhangi bir iş parçacığından çağrılabilir (Tauri çağrıları ana iş parçacığına taşır).
-pub fn update(app: &AppHandle, state: State) {
+/// `locked`: profil sınağı sürüyor; Başlat/Durdur devre dışı.
+pub fn update(app: &AppHandle, state: State, locked: bool) {
     let Some(tray) = app.try_state::<Tray>() else {
         return;
     };
@@ -89,7 +91,7 @@ pub fn update(app: &AppHandle, state: State) {
     };
     let _ = tray.icon.set_icon(Some(image.clone()));
     let _ = tray.icon.set_tooltip(Some(tooltip(state)));
-    let (label, enabled) = toggle_item(state);
+    let (label, enabled) = toggle_item(state, locked);
     let _ = tray.toggle.set_text(label);
     let _ = tray.toggle.set_enabled(enabled);
 }
@@ -131,8 +133,12 @@ fn tooltip(state: State) -> &'static str {
     }
 }
 
-/// Başlat/Durdur öğesinin etiketi ve etkinliği. Geçiş durumlarında devre dışı.
-fn toggle_item(state: State) -> (&'static str, bool) {
+/// Başlat/Durdur öğesinin etiketi ve etkinliği. Geçiş durumlarında ve profil sınağı sürerken
+/// devre dışı.
+fn toggle_item(state: State, locked: bool) -> (&'static str, bool) {
+    if locked {
+        return ("Profil sınanıyor…", false);
+    }
     match state {
         State::Idle | State::Error => ("Başlat", true),
         State::Running => ("Durdur", true),
@@ -146,12 +152,13 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             let runner = app.state::<Runner>();
             let snap = runner.status();
             match snap.state {
-                // Son kullanılan modla başlat (arayüz şu an yalnız varsayılan modu kullanır).
+                // Arayüzdeki şalterle aynı yol: kayıtlı ayarlardan başlat. Hata (ör. boş site
+                // listesi) durum olarak yayılır ve arayüzde görünür.
                 State::Idle | State::Error => {
-                    let _ = runner.start(app, &snap.method);
+                    crate::start_from_tray(app);
                 }
                 State::Running => {
-                    runner.stop(app);
+                    runner.stop(app, Caller::User);
                 }
                 State::Starting | State::Stopping => {}
             }
@@ -220,10 +227,17 @@ mod tests {
 
     #[test]
     fn toggle_disabled_only_while_transitioning() {
-        assert_eq!(toggle_item(State::Idle), ("Başlat", true));
-        assert_eq!(toggle_item(State::Error), ("Başlat", true));
-        assert_eq!(toggle_item(State::Running), ("Durdur", true));
-        assert!(!toggle_item(State::Starting).1);
-        assert!(!toggle_item(State::Stopping).1);
+        assert_eq!(toggle_item(State::Idle, false), ("Başlat", true));
+        assert_eq!(toggle_item(State::Error, false), ("Başlat", true));
+        assert_eq!(toggle_item(State::Running, false), ("Durdur", true));
+        assert!(!toggle_item(State::Starting, false).1);
+        assert!(!toggle_item(State::Stopping, false).1);
+    }
+
+    #[test]
+    fn toggle_disabled_while_probing() {
+        for s in ALL {
+            assert!(!toggle_item(s, true).1);
+        }
     }
 }

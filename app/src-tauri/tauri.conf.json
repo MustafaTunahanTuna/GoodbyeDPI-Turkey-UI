@@ -19,7 +19,8 @@
         "height": 560,
         "resizable": false,
         "maximizable": false,
-        "center": true
+        "center": true,
+        "visible": false
       }
     ],
     "security": {

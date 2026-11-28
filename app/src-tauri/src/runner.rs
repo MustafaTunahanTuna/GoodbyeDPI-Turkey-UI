@@ -19,9 +19,13 @@
 //!
 //! Durdurma: önce sözde konsola Ctrl+C yazılır (goodbyedpi SIGINT'te WinDivert tutamaklarını
 //! kapatıp çıkar); `STOP_GRACE` içinde çıkmazsa süreç öldürülür.
+//!
+//! Kilit: profil sınağı sürerken (`set_locked(true)`) kullanıcıdan gelen başlat/durdur (arayüz
+//! şalteri, tepsi) reddedilir; yalnız sınağın kendisi `*_as_probe` çağrılarıyla başlatıp durdurur.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -31,6 +35,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::conpty::{self, PtyChild};
+use crate::settings::{Launch, Settings};
 use crate::winapi;
 
 const EXE_NAME: &str = "goodbyedpi.exe";
@@ -47,105 +52,6 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(1000);
 const TAIL_LINES: usize = 30;
 /// STATUS_DLL_NOT_FOUND
 const EXIT_DLL_NOT_FOUND: u32 = 0xC000_0135;
-
-/// Bir başlatma modu; argümanlar windows/*.cmd dosyalarından birebir alınmıştır.
-pub struct Method {
-    pub id: &'static str,
-    pub args: &'static [&'static str],
-    pub dns: Option<&'static str>,
-}
-
-pub const METHODS: &[Method] = &[
-    // windows/turkey_dnsredir.cmd
-    Method {
-        id: "default",
-        args: &[
-            "-5",
-            "--set-ttl",
-            "5",
-            "--dns-addr",
-            "77.88.8.8",
-            "--dns-port",
-            "1253",
-            "--dnsv6-addr",
-            "2a02:6b8::feed:0ff",
-            "--dnsv6-port",
-            "1253",
-        ],
-        dns: Some("77.88.8.8:1253"),
-    },
-    // windows/turkey_dnsredir_alternative_superonline.cmd
-    Method {
-        id: "superonline-1",
-        args: &["--set-ttl", "3"],
-        dns: None,
-    },
-    // ..._alternative2_superonline.cmd
-    Method {
-        id: "superonline-2",
-        args: &["-5"],
-        dns: None,
-    },
-    // ..._alternative3_superonline.cmd
-    Method {
-        id: "superonline-3",
-        args: &[
-            "--set-ttl",
-            "3",
-            "--dns-addr",
-            "77.88.8.8",
-            "--dns-port",
-            "1253",
-            "--dnsv6-addr",
-            "2a02:6b8::feed:0ff",
-            "--dnsv6-port",
-            "1253",
-        ],
-        dns: Some("77.88.8.8:1253"),
-    },
-    // ..._alternative4_superonline.cmd
-    Method {
-        id: "superonline-4",
-        args: &[
-            "-5",
-            "--dns-addr",
-            "77.88.8.8",
-            "--dns-port",
-            "1253",
-            "--dnsv6-addr",
-            "2a02:6b8::feed:0ff",
-            "--dnsv6-port",
-            "1253",
-        ],
-        dns: Some("77.88.8.8:1253"),
-    },
-    // ..._alternative5_superonline.cmd
-    Method {
-        id: "superonline-5",
-        args: &[
-            "-9",
-            "--dns-addr",
-            "77.88.8.8",
-            "--dns-port",
-            "1253",
-            "--dnsv6-addr",
-            "2a02:6b8::feed:0ff",
-            "--dnsv6-port",
-            "1253",
-        ],
-        dns: Some("77.88.8.8:1253"),
-    },
-    // ..._alternative6_superonline.cmd
-    Method {
-        id: "superonline-6",
-        args: &["-9"],
-        dns: None,
-    },
-];
-
-fn find_method(id: &str) -> Option<&'static Method> {
-    METHODS.iter().find(|m| m.id == id)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -166,9 +72,17 @@ pub struct Snapshot {
     pub detail: Option<String>,
     /// Unix epoch, milisaniye; yalnızca `running` iken dolu.
     pub started_at: Option<u64>,
-    pub method: String,
+    /// Son başlatmanın (ya da henüz başlatılmadıysa varsayılan ayarların) profili.
+    pub profile: String,
+    pub profile_name: String,
+    /// DNS özeti; `None` = yönlendirme yok.
     pub dns: Option<String>,
+    /// DNS argümanları çıkarılmış mod özeti.
+    pub mode: String,
+    /// Tam argüman satırı.
     pub args: String,
+    /// Profil sınağı sürüyor; kullanıcı başlat/durdur kilitli.
+    pub locked: bool,
 }
 
 struct Inner {
@@ -176,7 +90,7 @@ struct Inner {
     message: Option<String>,
     detail: Option<String>,
     started_at: Option<u64>,
-    method: &'static Method,
+    launch: Launch,
     child: Option<PtyChild>,
     /// Kullanıcının durdurma istediği an (Ctrl+C gönderildi); süre aşılırsa öldürülür.
     stop_requested: Option<Instant>,
@@ -184,15 +98,18 @@ struct Inner {
 }
 
 impl Inner {
-    fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self, locked: bool) -> Snapshot {
         Snapshot {
             state: self.state,
             message: self.message.clone(),
             detail: self.detail.clone(),
             started_at: self.started_at,
-            method: self.method.id.to_string(),
-            dns: self.method.dns.map(str::to_string),
-            args: self.method.args.join(" "),
+            profile: self.launch.profile_id.clone(),
+            profile_name: self.launch.profile_name.clone(),
+            dns: self.launch.dns_label.clone(),
+            mode: self.launch.mode_label.clone(),
+            args: self.launch.command_line(),
+            locked,
         }
     }
 }
@@ -200,25 +117,43 @@ impl Inner {
 struct Shared {
     inner: Mutex<Inner>,
     job: Option<winapi::Job>,
+    locked: AtomicBool,
+    /// Uygulama kapanıyor: yeni başlatma yok.
+    closed: AtomicBool,
 }
+
+/// Başlat/durdur isteğinin kaynağı: kullanıcı (arayüz/tepsi) kilide takılır, sınak takılmaz.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    User,
+    Probe,
+}
+
+pub const LOCKED_MESSAGE: &str =
+    "Profil sınağı sürüyor; bitince ya da iptal edilince yeniden deneyin.";
 
 #[derive(Clone)]
 pub struct Runner(Arc<Shared>);
 
 impl Runner {
     pub fn new() -> Runner {
+        let launch = Settings::default()
+            .launch(None)
+            .expect("varsayılan ayarlar geçerli olmalı");
         Runner(Arc::new(Shared {
             inner: Mutex::new(Inner {
                 state: State::Idle,
                 message: None,
                 detail: None,
                 started_at: None,
-                method: &METHODS[0],
+                launch,
                 child: None,
                 stop_requested: None,
                 generation: 0,
             }),
             job: winapi::Job::new(),
+            locked: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
         }))
     }
 
@@ -226,38 +161,68 @@ impl Runner {
         self.0.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.0.locked.load(Ordering::SeqCst)
+    }
+
+    fn snap(&self, g: &Inner) -> Snapshot {
+        g.snapshot(self.is_locked())
+    }
+
     pub fn status(&self) -> Snapshot {
-        self.lock().snapshot()
+        let g = self.lock();
+        self.snap(&g)
+    }
+
+    /// Çalışan (ya da başlamakta olan) sürecin başlatma planı.
+    pub fn active_launch(&self) -> Option<Launch> {
+        let g = self.lock();
+        matches!(g.state, State::Starting | State::Running).then(|| g.launch.clone())
+    }
+
+    /// Sınak kilidini açar/kapatır ve durumu yayar.
+    pub fn set_locked(&self, app: &AppHandle, locked: bool) {
+        self.0.locked.store(locked, Ordering::SeqCst);
+        let snap = self.status();
+        Self::publish(app, &snap);
     }
 
     /// Durumu yayar: arayüze `gdpi://state` olayı, tepsiye ikon/ipucu/menü güncellemesi.
     /// Kilit tutulurken çağrılmamalı (tepsi güncellemesi ana iş parçacığını bekleyebilir).
     fn publish(app: &AppHandle, snap: &Snapshot) {
         let _ = app.emit(EVENT, snap);
-        crate::tray::update(app, snap.state);
+        crate::tray::update(app, snap.state, snap.locked);
     }
 
-    pub fn start(&self, app: &AppHandle, method_id: &str) -> Result<Snapshot, String> {
-        let method =
-            find_method(method_id).ok_or_else(|| format!("Bilinmeyen mod: {method_id}"))?;
-
+    pub fn start(
+        &self,
+        app: &AppHandle,
+        launch: Launch,
+        caller: Caller,
+    ) -> Result<Snapshot, String> {
+        if caller == Caller::User && self.is_locked() {
+            return Err(LOCKED_MESSAGE.into());
+        }
+        if self.0.closed.load(Ordering::SeqCst) {
+            return Err("Uygulama kapanıyor.".into());
+        }
         let snap = {
             let mut g = self.lock();
             if matches!(g.state, State::Starting | State::Running | State::Stopping) {
                 return Err("GoodbyeDPI zaten çalışıyor ya da durum değişiyor.".into());
             }
-            g.method = method;
+            g.launch = launch;
             g.started_at = None;
             g.detail = None;
             g.stop_requested = None;
 
-            match self.spawn(app, &mut g, method) {
+            match self.spawn(app, &mut g) {
                 Ok(rx) => {
                     g.generation += 1;
                     g.state = State::Starting;
                     g.message = None;
                     let generation = g.generation;
-                    let snap = g.snapshot();
+                    let snap = self.snap(&g);
                     let runner = self.clone();
                     let app = app.clone();
                     thread::spawn(move || runner.monitor(app, generation, rx));
@@ -266,7 +231,7 @@ impl Runner {
                 Err(message) => {
                     g.state = State::Error;
                     g.message = Some(message);
-                    g.snapshot()
+                    self.snap(&g)
                 }
             }
         };
@@ -276,12 +241,7 @@ impl Runner {
 
     /// Süreci sözde konsol altında başlatır ve Job Object'e atar. Kilit tutulurken
     /// çağrılır; hızlıdır.
-    fn spawn(
-        &self,
-        app: &AppHandle,
-        g: &mut Inner,
-        method: &Method,
-    ) -> Result<Receiver<String>, String> {
+    fn spawn(&self, app: &AppHandle, g: &mut Inner) -> Result<Receiver<String>, String> {
         if let Some(pid) = winapi::find_process(EXE_NAME) {
             return Err(format!(
                 "Başka bir {EXE_NAME} zaten çalışıyor (PID {pid}). Önce onu kapatın; \
@@ -294,17 +254,22 @@ impl Runner {
             "Job Object oluşturulamadı; güvenli başlatma iptal edildi.".to_string()
         })?;
 
-        let (child, rx) = conpty::spawn(&exe, method.args, &dir, job)
+        let args: Vec<&str> = g.launch.args.iter().map(String::as_str).collect();
+        let (child, rx) = conpty::spawn(&exe, &args, &dir, job)
             .map_err(|e| format!("{EXE_NAME} başlatılamadı: {e}"))?;
         g.child = Some(child);
         Ok(rx)
     }
 
-    pub fn stop(&self, app: &AppHandle) -> Snapshot {
+    /// Durdurur (ya da hata durumunu temizler). Kullanıcı isteği sınak sürerken yok sayılır.
+    pub fn stop(&self, app: &AppHandle, caller: Caller) -> Snapshot {
+        if caller == Caller::User && self.is_locked() {
+            return self.status();
+        }
         let snap = {
             let mut g = self.lock();
             match g.state {
-                State::Idle | State::Stopping => return g.snapshot(),
+                State::Idle | State::Stopping => return self.snap(&g),
                 State::Error => {
                     // Hata kutusunu kapatma: temiz başlangıca dön.
                     g.state = State::Idle;
@@ -325,16 +290,54 @@ impl Runner {
                     }
                 }
             }
-            g.snapshot()
+            self.snap(&g)
         };
         Self::publish(app, &snap);
         snap
+    }
+
+    /// Süreç başlatılmadan önce oluşan bir hatayı (ör. geçersiz ayar) hata durumu olarak yayar.
+    /// Yalnız Idle/Error iken; çalışan süreci etkilemez.
+    pub fn fail(&self, app: &AppHandle, message: String) {
+        let snap = {
+            let mut g = self.lock();
+            if !matches!(g.state, State::Idle | State::Error) {
+                return;
+            }
+            g.state = State::Error;
+            g.message = Some(message);
+            g.detail = None;
+            self.snap(&g)
+        };
+        Self::publish(app, &snap);
+    }
+
+    /// Durum `done` koşulunu sağlayana, süre dolana ya da `cancel` kurulana kadar bekler
+    /// (100 ms yoklama). Son anlık görüntüyü döndürür.
+    pub fn wait_for(
+        &self,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+        done: impl Fn(State) -> bool,
+    ) -> Snapshot {
+        let until = Instant::now() + timeout;
+        loop {
+            let snap = self.status();
+            if done(snap.state)
+                || Instant::now() >= until
+                || cancel.is_some_and(|c| c.load(Ordering::SeqCst))
+            {
+                return snap;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// Uygulama çıkarken senkron durdur. Job Object zaten yedek güvence.
     pub fn shutdown(&self) {
         let child = {
             let mut g = self.lock();
+            self.0.closed.store(true, Ordering::SeqCst);
             g.generation += 1; // izleme iş parçacığını etkisizleştir
             g.state = State::Idle;
             g.started_at = None;
@@ -412,7 +415,7 @@ impl Runner {
                         g.message = Some(message);
                         g.detail = detail;
                     }
-                    let snap = g.snapshot();
+                    let snap = self.snap(&g);
                     drop(g);
                     Self::publish(&app, &snap);
                     return;
@@ -427,7 +430,7 @@ impl Runner {
                     g.detail = None;
                     g.started_at = None;
                     g.stop_requested = None;
-                    let snap = g.snapshot();
+                    let snap = self.snap(&g);
                     drop(g);
                     drop(child);
                     Self::publish(&app, &snap);
@@ -462,7 +465,7 @@ impl Runner {
                         g.message = None;
                         g.detail = None;
                         g.started_at = Some(now_ms());
-                        let snap = g.snapshot();
+                        let snap = self.snap(&g);
                         drop(g);
                         Self::publish(&app, &snap);
                     }

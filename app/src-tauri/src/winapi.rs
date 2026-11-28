@@ -4,11 +4,14 @@
 //! ("WinDivert", WinDivert 2.x) başka bir kurulumdan yüklü kalabilir ve süreç ölünce de
 //! RUNNING görünmeye devam eder; sahte "Etkin" durumuna yol açar.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::mem::{size_of, zeroed};
-use std::ptr::null;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -104,6 +107,32 @@ pub fn processes() -> Vec<ProcessEntry> {
         CloseHandle(snapshot);
     }
     list
+}
+
+/// Var olan bir dosyanın yolunu, ASCII dışı karakter içeriyorsa 8.3 kısa yoluna çevirir.
+/// goodbyedpi.exe yolu ANSI `fopen` ile açar; kullanıcı adında ANSI kod sayfasında karşılığı
+/// olmayan karakter varsa uzun yol açılamaz. Kısa ad yoksa (birimde 8.3 kapalı) yol aynen döner.
+pub fn short_path(path: &Path) -> PathBuf {
+    if path.to_string_lossy().is_ascii() {
+        return path.to_path_buf();
+    }
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let needed = GetShortPathNameW(wide.as_ptr(), null_mut(), 0);
+        if needed == 0 {
+            return path.to_path_buf();
+        }
+        let mut buf = vec![0u16; needed as usize];
+        let len = GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed);
+        if len == 0 || len >= needed {
+            return path.to_path_buf();
+        }
+        PathBuf::from(OsString::from_wide(&buf[..len as usize]))
+    }
 }
 
 /// Adı verilen çalışan sürecin PID'ini döndürür (büyük/küçük harf duyarsız).

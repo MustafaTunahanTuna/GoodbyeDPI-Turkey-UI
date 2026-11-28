@@ -9,58 +9,245 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <main class="panel" data-state="idle">
-      <header class="head">
-        <p class="profile">Türkiye profili</p>
-      </header>
-
-      <section class="rig">
-        <button
-          id="toggle"
-          class="switch"
-          type="button"
-          role="switch"
-          aria-checked="false"
-          aria-label="GoodbyeDPI'ı başlat"
-        >
-          <span class="track" aria-hidden="true">
-            <svg class="mark mark-on" viewBox="0 0 12 20" width="12" height="20">
-              <line x1="6" y1="2" x2="6" y2="18" />
+    <div id="views" class="views" data-view="main">
+      <main id="view-main" class="view panel" data-state="idle">
+        <header class="head">
+          <p class="profile">
+            <span class="profile-label">Profil</span>
+            <span id="profile-name" class="profile-name">Türkiye (varsayılan)</span>
+          </p>
+          <button id="open-settings" class="head-button" type="button">
+            <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <line x1="2" y1="4.5" x2="14" y2="4.5" />
+              <line x1="2" y1="11.5" x2="14" y2="11.5" />
+              <circle cx="10.5" cy="4.5" r="1.9" />
+              <circle cx="5.5" cy="11.5" r="1.9" />
             </svg>
-            <svg class="mark mark-off" viewBox="0 0 20 20" width="20" height="20">
-              <circle cx="10" cy="10" r="6.5" />
+            <span>Ayarlar</span>
+          </button>
+        </header>
+
+        <section class="rig">
+          <button
+            id="toggle"
+            class="switch"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-label="GoodbyeDPI'ı başlat"
+          >
+            <span class="track" aria-hidden="true">
+              <svg class="mark mark-on" viewBox="0 0 12 20" width="12" height="20">
+                <line x1="6" y1="2" x2="6" y2="18" />
+              </svg>
+              <svg class="mark mark-off" viewBox="0 0 20 20" width="20" height="20">
+                <circle cx="10" cy="10" r="6.5" />
+              </svg>
+              <span class="thumb"></span>
+            </span>
+          </button>
+        </section>
+
+        <section class="readout" aria-live="polite">
+          <div class="state-row">
+            <span class="lamp" aria-hidden="true"></span>
+            <p id="status" class="status">Kapalı</p>
+          </div>
+          <p id="hint" class="hint">Başlatmak için anahtarı yukarı itin.</p>
+          <p id="uptime-row" class="uptime-row" hidden>
+            <span class="uptime-label">Çalışma süresi</span>
+            <span id="uptime" class="uptime mono">00:00:00</span>
+          </p>
+          <div id="main-notice" class="notice" hidden>
+            <p>Ayarlar değişti; yeniden başlatınca geçerli olur.</p>
+            <button id="main-restart" class="text-button" type="button">Şimdi yeniden başlat</button>
+          </div>
+          <div id="error" class="error" role="alert" hidden>
+            <p id="error-message" class="error-message"></p>
+            <pre id="error-detail" class="error-detail mono" hidden></pre>
+          </div>
+        </section>
+
+        <dl class="tech">
+          <div class="tech-item">
+            <dt>DNS</dt>
+            <dd id="tech-dns" class="mono">77.88.8.8:1253</dd>
+          </div>
+          <div class="tech-item">
+            <dt>Mod</dt>
+            <dd id="tech-mode" class="mono">-5 --set-ttl 5</dd>
+          </div>
+        </dl>
+      </main>
+
+      <section
+        id="view-settings"
+        class="view settings is-hidden"
+        aria-labelledby="settings-title"
+        inert
+      >
+        <header class="settings-head">
+          <button id="back" class="back" type="button">
+            <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <polyline points="9.5,3.5 5,8 9.5,12.5" />
             </svg>
-            <span class="thumb"></span>
-          </span>
-        </button>
-      </section>
+            <span>Geri</span>
+          </button>
+          <h1 id="settings-title" class="settings-title">Ayarlar</h1>
+          <p id="save-state" class="save-state" aria-live="polite"></p>
+        </header>
 
-      <section class="readout" aria-live="polite">
-        <div class="state-row">
-          <span class="lamp" aria-hidden="true"></span>
-          <p id="status" class="status">Kapalı</p>
+        <div id="restart-notice" class="notice notice-bar" hidden>
+          <p>Yeniden başlatınca geçerli olur.</p>
+          <button id="settings-restart" class="text-button" type="button">Şimdi yeniden başlat</button>
         </div>
-        <p id="hint" class="hint">Başlatmak için anahtarı yukarı itin.</p>
-        <p id="uptime-row" class="uptime-row" hidden>
-          <span class="uptime-label">Çalışma süresi</span>
-          <span id="uptime" class="uptime mono">00:00:00</span>
-        </p>
-        <div id="error" class="error" role="alert" hidden>
-          <p id="error-message" class="error-message"></p>
-          <pre id="error-detail" class="error-detail mono" hidden></pre>
-        </div>
-      </section>
 
-      <dl class="tech">
-        <div class="tech-item">
-          <dt>DNS</dt>
-          <dd id="tech-dns" class="mono">77.88.8.8:1253</dd>
+        <div id="settings-body" class="settings-body">
+          <p id="repaired-note" class="note note-top" hidden>
+            Ayar dosyası okunamadı ya da bozuktu; varsayılanlar yüklendi. Eski dosya
+            <span class="mono">settings.json.bak</span> olarak saklandı.
+          </p>
+
+          <section class="group" aria-labelledby="h-profile">
+            <h2 id="h-profile" class="group-title"><span class="group-no mono">01</span>Profil</h2>
+            <div id="profile-list" class="choices" role="radiogroup" aria-labelledby="h-profile"></div>
+          </section>
+
+          <section class="group" aria-labelledby="h-dns">
+            <h2 id="h-dns" class="group-title"><span class="group-no mono">02</span>DNS</h2>
+            <div class="choices" role="radiogroup" aria-labelledby="h-dns">
+              <label class="choice">
+                <input type="radio" name="dns" value="yandex" />
+                <span class="choice-text">
+                  <span class="choice-name">Yandex <span class="choice-aside">önerilen</span></span>
+                  <span class="choice-args mono">77.88.8.8:1253 · [2a02:6b8::feed:0ff]:1253</span>
+                </span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="dns" value="custom" />
+                <span class="choice-text">
+                  <span class="choice-name">Özel</span>
+                  <span class="choice-desc">Kendi DNS sunucunuzun adresi ve portu.</span>
+                </span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="dns" value="off" />
+                <span class="choice-text">
+                  <span class="choice-name">Kapalı</span>
+                  <span class="choice-desc">DNS istekleri yönlendirilmez.</span>
+                </span>
+              </label>
+            </div>
+            <div id="dns-custom" class="fields" hidden>
+              <div class="field-row">
+                <label class="field field-grow">
+                  <span class="field-label">IPv4 adresi</span>
+                  <input id="dns-v4-addr" class="input mono" type="text" inputmode="decimal"
+                    autocomplete="off" spellcheck="false" placeholder="1.1.1.1"
+                    aria-describedby="err-dns-v4-addr" />
+                </label>
+                <label class="field field-port">
+                  <span class="field-label">Port</span>
+                  <input id="dns-v4-port" class="input mono" type="text" inputmode="numeric"
+                    autocomplete="off" placeholder="53" aria-describedby="err-dns-v4-port" />
+                </label>
+              </div>
+              <p id="err-dns-v4-addr" class="field-error" hidden></p>
+              <p id="err-dns-v4-port" class="field-error" hidden></p>
+              <div class="field-row">
+                <label class="field field-grow">
+                  <span class="field-label">IPv6 adresi <span class="field-optional">(isteğe bağlı)</span></span>
+                  <input id="dns-v6-addr" class="input mono" type="text" autocomplete="off"
+                    spellcheck="false" placeholder="2606:4700:4700::1111"
+                    aria-describedby="err-dns-v6-addr" />
+                </label>
+                <label class="field field-port">
+                  <span class="field-label">Port</span>
+                  <input id="dns-v6-port" class="input mono" type="text" inputmode="numeric"
+                    autocomplete="off" placeholder="53" aria-describedby="err-dns-v6-port" />
+                </label>
+              </div>
+              <p id="err-dns-v6-addr" class="field-error" hidden></p>
+              <p id="err-dns-v6-port" class="field-error" hidden></p>
+              <p class="help">IPv6 boş bırakılırsa IPv6 DNS istekleri yönlendirilmez.</p>
+            </div>
+            <p id="dns-off-note" class="note" hidden>
+              Windows DNS'ini elle değiştirmen gerekebilir; ISS'nin DNS'i bazı siteleri engel
+              sayfasına yönlendirir.
+            </p>
+          </section>
+
+          <section class="group" aria-labelledby="h-quic">
+            <h2 id="h-quic" class="group-title"><span class="group-no mono">03</span>QUIC</h2>
+            <label class="toggle-row">
+              <span class="choice-text">
+                <span class="choice-name">QUIC'i engelle</span>
+                <span class="choice-desc">YouTube ve Google'ın kullandığı QUIC'i (HTTP/3) engeller; tarayıcı TCP'ye döner ve GoodbyeDPI bağlantıyı işleyebilir.</span>
+              </span>
+              <input id="block-quic" class="toggle" type="checkbox" role="switch" />
+            </label>
+            <p id="quic-note" class="note" hidden>Seçili profil QUIC'i zaten engelliyor.</p>
+          </section>
+
+          <section class="group" aria-labelledby="h-sites">
+            <h2 id="h-sites" class="group-title"><span class="group-no mono">04</span>Site listesi</h2>
+            <label class="toggle-row">
+              <span class="choice-text">
+                <span class="choice-name">Yalnız listedeki sitelere uygula</span>
+                <span class="choice-desc">Liste dışındaki siteler GoodbyeDPI'a uğramadan geçer. Alt alan adları da eşlenir.</span>
+              </span>
+              <input id="sitelist-enabled" class="toggle" type="checkbox" role="switch" />
+            </label>
+            <div class="editor">
+              <div class="editor-marks mono" aria-hidden="true"><div id="sitelist-marks"></div></div>
+              <textarea id="sitelist" class="editor-input mono" wrap="off" spellcheck="false"
+                autocomplete="off" aria-label="Site listesi"
+                aria-describedby="sitelist-help err-sitelist"
+                placeholder="discord.com&#10;discord.gg"></textarea>
+            </div>
+            <p id="sitelist-help" class="help">Satır başına bir alan adı, ör. <span class="mono">discord.com</span>.</p>
+            <p id="err-sitelist" class="field-error" hidden></p>
+          </section>
+
+          <section class="group" aria-labelledby="h-start">
+            <h2 id="h-start" class="group-title"><span class="group-no mono">05</span>Başlangıç</h2>
+            <label class="toggle-row">
+              <span class="choice-text">
+                <span class="choice-name">Windows ile başlat</span>
+                <span class="choice-desc">Oturum açılınca pencere açmadan tepside başlar. GoodbyeDPI'ı kendiliğinden açmaz.</span>
+              </span>
+              <input id="autostart" class="toggle" type="checkbox" role="switch"
+                aria-describedby="err-autostart" />
+            </label>
+            <p id="err-autostart" class="field-error" hidden></p>
+          </section>
+
+          <section class="group" aria-labelledby="h-probe">
+            <h2 id="h-probe" class="group-title"><span class="group-no mono">06</span>Profil sınağı</h2>
+            <p class="choice-desc">
+              Profilleri sırayla açıp adrese bağlanır ve süreyi ölçer. Site listesi sınama
+              sırasında kullanılmaz; DNS ve QUIC ayarları kullanılır. GoodbyeDPI bu sırada
+              birkaç kez açılıp kapanır.
+            </p>
+            <form id="probe-form" class="probe-form" novalidate>
+              <label class="field field-grow">
+                <span class="field-label">Adres</span>
+                <input id="probe-address" class="input mono" type="text" value="discord.com"
+                  autocomplete="off" spellcheck="false" aria-describedby="err-probe" />
+              </label>
+              <button id="probe-run" class="button" type="submit">Sına</button>
+            </form>
+            <p id="err-probe" class="field-error" hidden></p>
+            <ol id="probe-results" class="results" aria-live="polite" hidden></ol>
+            <p id="probe-summary" class="probe-summary" hidden></p>
+          </section>
         </div>
-        <div class="tech-item">
-          <dt>Mod</dt>
-          <dd id="tech-mode" class="mono">-5 --set-ttl 5</dd>
-        </div>
-      </dl>
-    </main>
+
+        <footer class="cmd">
+          <p class="cmd-label">Oluşan komut</p>
+          <code id="cmd-preview" class="cmd-text mono">goodbyedpi.exe -5 --set-ttl 5 --dns-addr 77.88.8.8 --dns-port 1253 --dnsv6-addr 2a02:6b8::feed:0ff --dnsv6-port 1253</code>
+        </footer>
+      </section>
+    </div>
   </body>
 </html>

@@ -23,6 +23,10 @@ tauri-plugin-single-instance = "2"
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Security",
+  # Profil sınağı: HTTPS isteği (Schannel + Windows sertifika deposu, ek crate yok).
+  "Win32_Networking_WinHttp",
+  # blacklist.txt için 8.3 kısa yol (ASCII dışı kullanıcı klasörü).
+  "Win32_Storage_FileSystem",
   "Win32_System_Console",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_JobObjects",
