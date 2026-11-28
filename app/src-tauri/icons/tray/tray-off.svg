@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Tepsi ikonu, kapalı: icon.svg'nin 16 px ızgarasına sadeleştirilmiş hâli. Anahtar aşağıda, gri. -->
+  <rect width="16" height="16" rx="3.5" fill="#1c1a17"/>
+  <rect x="4.5" y="1.5" width="7" height="13" rx="2" fill="#12110f" stroke="#8a8478" stroke-width="1"/>
+  <rect x="6" y="8" width="4" height="5" rx="1" fill="#8a8478"/>
+</svg>

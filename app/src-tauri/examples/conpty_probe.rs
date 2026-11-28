@@ -3,7 +3,8 @@
 //!
 //! Kullanım: `cargo run --example conpty_probe -- <rapor.txt>`
 //! Rapora: satırların geliş zamanları, sürecin o an yaşayıp yaşamadığı, alt sürece ya da
-//! conhost'a ait görünür pencere olup olmadığı ve Job Object üyeliği yazılır.
+//! conhost'a ait görünür pencere olup olmadığı, Job Object üyeliği ve Ctrl+C'nin konsolsuz
+//! üst süreçten alt sürece ulaşıp ulaşmadığı yazılır.
 
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
+use windows_sys::Win32::System::Console::{GetStdHandle, SetConsoleCtrlHandler, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -134,5 +135,41 @@ fn main() {
         console_hosts().is_disjoint(&new_hosts),
         t.elapsed()
     );
+
+    // Ctrl+C: konsolsuz GUI üst süreçte, "Ctrl+C'yi yok say" bayrağı açıkken bile (devralınmış
+    // gibi) alt sürece ulaşmalı; spawn bayrağı temizler.
+    unsafe { SetConsoleCtrlHandler(None, 1) };
+    match conpty::spawn(
+        &sys32.join("PING.EXE"),
+        &["-n", "30", "127.0.0.1"],
+        &sys32,
+        &job,
+    ) {
+        Ok((mut child, rx)) => {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                match rx.recv_timeout(left) {
+                    Ok(line) if line.contains("TTL=") => break,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            let t = Instant::now();
+            let sent = child.interrupt().is_ok();
+            let exit = child
+                .wait_timeout(Duration::from_millis(1500))
+                .ok()
+                .flatten();
+            let _ = writeln!(
+                r,
+                "ctrl+c sent={sent}, exit={exit:?} after {:?}",
+                t.elapsed()
+            );
+            let _ = child.kill();
+        }
+        Err(e) => {
+            let _ = writeln!(r, "ctrl+c spawn failed: {e}");
+        }
+    }
     let _ = std::fs::write(&report, r);
 }

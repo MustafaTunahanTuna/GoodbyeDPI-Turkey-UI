@@ -28,7 +28,9 @@ use std::thread;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, COORD, HPCON};
+use windows_sys::Win32::System::Console::{
+    ClosePseudoConsole, CreatePseudoConsole, SetConsoleCtrlHandler, COORD, HPCON,
+};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
@@ -261,6 +263,8 @@ pub fn spawn(
     si.StartupInfo.hStdError = null_mut();
     si.lpAttributeList = attr.as_ptr();
 
+    allow_ctrl_c_in_children();
+
     let app = wide(exe.as_os_str());
     let mut cmd: Vec<u16> = command_line(exe, args)
         .encode_utf16()
@@ -312,6 +316,24 @@ pub fn spawn(
         return Err(err);
     }
     Ok((child, rx))
+}
+
+/// Bu sürecin "Ctrl+C'yi yok say" bayrağını temizler; alt süreçler bayrağı buradan devralır.
+///
+/// Windows bu bayrağı süreç parametrelerinde (`ConsoleFlags`) tutar ve her alt sürece kopyalar.
+/// `CREATE_NEW_PROCESS_GROUP` ile başlatılmış ya da `SetConsoleCtrlHandler(NULL, TRUE)` çağırmış
+/// bir atadan (ör. bazı kabuklar, IDE'ler, başlatıcılar) gelen bayrak tüm soya iner. Bayrak
+/// alt süreçte açıksa conhost'un ürettiği CTRL_C_EVENT sessizce yok sayılır: sözde konsola
+/// 0x03 yazmak goodbyedpi.exe'yi durdurmaz ve durdurma her seferinde `STOP_GRACE` sonrası
+/// öldürmeye düşer. Bayrak, `CreateProcessW` anında üst sürecinkinden kopyalandığı için
+/// başlatmadan hemen önce temizlenir.
+///
+/// Bu sürecin kendisi için etkisi yoktur: uygulama GUI alt sistemindedir ve bir konsola bağlı
+/// değildir, dolayısıyla ona Ctrl+C ulaşmaz. Konsolsuz süreçte de çağrı yalnız bayrağı yazar.
+fn allow_ctrl_c_in_children() {
+    // NULL işleyici + FALSE: "normal Ctrl+C işlemeyi geri yükle". Başarısızlık kritik değil
+    // (en kötü durumda durdurma, süre aşımı sonrası öldürmeye düşer).
+    unsafe { SetConsoleCtrlHandler(None, 0) };
 }
 
 /// PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE içeren öznitelik listesi.
@@ -757,9 +779,15 @@ mod tests {
     }
 
     /// Ctrl+C (0x03) sözde konsol üzerinden alt sürece ulaşmalı ve onu kapatmalı.
+    ///
+    /// Önce bu süreçte "Ctrl+C'yi yok say" bayrağı açılır: test, bayrağı devralan bir atadan
+    /// (ör. CREATE_NEW_PROCESS_GROUP ile açılmış bir kabuk) başlatılmış gibi koşar. Bayrak
+    /// alt sürece geçseydi ping Ctrl+C'yi yok sayar ve test zaman aşımına uğrardı;
+    /// `spawn` bayrağı temizlediği için geçmeli (bkz. `allow_ctrl_c_in_children`).
     #[test]
     fn conpty_ctrl_c_stops_child() {
         let _s = serial();
+        unsafe { SetConsoleCtrlHandler(None, 1) };
         let job = Job::new().expect("job");
         let (mut child, rx) = spawn(
             &system32("PING.EXE"),

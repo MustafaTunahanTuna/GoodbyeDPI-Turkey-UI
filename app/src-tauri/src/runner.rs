@@ -230,8 +230,11 @@ impl Runner {
         self.lock().snapshot()
     }
 
+    /// Durumu yayar: arayüze `gdpi://state` olayı, tepsiye ikon/ipucu/menü güncellemesi.
+    /// Kilit tutulurken çağrılmamalı (tepsi güncellemesi ana iş parçacığını bekleyebilir).
     fn publish(app: &AppHandle, snap: &Snapshot) {
         let _ = app.emit(EVENT, snap);
+        crate::tray::update(app, snap.state);
     }
 
     pub fn start(&self, app: &AppHandle, method_id: &str) -> Result<Snapshot, String> {

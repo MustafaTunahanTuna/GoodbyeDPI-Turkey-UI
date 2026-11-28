@@ -13,9 +13,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Tek örnek: ikinci açılış mevcut pencereyi öne getirir. İlk eklenen eklenti olmalı.
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -26,11 +28,9 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Threading",
+  # Tepsi ikonu boyutu (SM_CXSMICON); testlerde ConPTY pencere kontrolü.
+  "Win32_UI_WindowsAndMessaging",
 ] }
-
-# Yalnız testlerde (ConPTY pencere kontrolü) kullanılır.
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1
