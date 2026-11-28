@@ -32,6 +32,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 /// "Filter activated" için azami bekleme (normalde 1-2 sn).
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
+/// Zorla sonlandırmadan sonra sürecin gitmesi için azami bekleme.
+const KILL_TIMEOUT: Duration = Duration::from_secs(3);
+const STOP_FAILED_MESSAGE: &str = "GoodbyeDPI durdurulamadı (süreç kapanmadı). Görev Yöneticisi'nden goodbyedpi.exe sürecini sonlandırıp sınağı yeniden başlatın.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -200,23 +203,78 @@ fn is_busy(state: State) -> bool {
     matches!(state, State::Starting | State::Running | State::Stopping)
 }
 
-/// Çalışıyorsa durdurur ve Idle'a döner (Error de temizlenir).
-fn stop_and_wait(app: &AppHandle, runner: &Runner) {
-    runner.stop(app, Caller::Probe);
-    let snap = runner.wait_for(STOP_TIMEOUT, None, |s| !is_busy(s));
-    if snap.state == State::Error {
-        runner.stop(app, Caller::Probe);
+/// Durdurma sırası: durdur → süre içinde kapanmazsa öldür → yine de kapanmazsa hata. Hata durumu
+/// (`State::Error`) bir kez daha durdurularak Idle'a temizlenir. Süreç yönetimi parametre olarak
+/// verilir ki sıra birim testinde denenebilsin.
+fn escalate_stop(
+    mut stop: impl FnMut(),
+    mut kill: impl FnMut(),
+    mut wait_idle: impl FnMut(Duration) -> State,
+) -> Result<(), String> {
+    stop();
+    let mut state = wait_idle(STOP_TIMEOUT);
+    if is_busy(state) {
+        kill();
+        state = wait_idle(KILL_TIMEOUT);
+        if is_busy(state) {
+            return Err(STOP_FAILED_MESSAGE.into());
+        }
+    }
+    if state == State::Error {
+        stop();
+    }
+    Ok(())
+}
+
+/// Çalışıyorsa durdurur ve Idle'a döner (Error de temizlenir). Süreç ne Ctrl+C'ye ne zorla
+/// sonlandırmaya yanıt verirse Türkçe hata döner.
+fn stop_and_wait(app: &AppHandle, runner: &Runner) -> Result<(), String> {
+    escalate_stop(
+        || {
+            runner.stop(app, Caller::Probe);
+        },
+        || runner.force_kill(),
+        |timeout| runner.wait_for(timeout, None, |s| !is_busy(s)).state,
+    )
+}
+
+/// Sınak sonrası önceki durumu geri yükler; başlatma hatası yutulmaz, `fail` ile bildirilir.
+fn restore_previous<T>(start: impl FnOnce() -> Result<T, String>, fail: impl FnOnce(String)) {
+    if let Err(message) = start() {
+        fail(message);
+    }
+}
+
+fn apply_outcome(row: &mut Row, outcome: Outcome) {
+    match outcome {
+        Outcome::Ok { status, ms } => {
+            row.status = RowStatus::Ok;
+            row.ms = Some(ms);
+            row.detail = Some(format!("HTTP {status}"));
+        }
+        Outcome::Fail { reason, ms } => {
+            row.status = RowStatus::Fail;
+            row.ms = Some(ms);
+            row.detail = Some(reason);
+        }
+        Outcome::Cancelled => {
+            row.status = RowStatus::Skipped;
+        }
     }
 }
 
 fn run(app: &AppHandle, probe: &Probe, runner: &Runner, mut report: Report, settings: Settings) {
     let cancel = &probe.cancel;
     let was_running = matches!(runner.status().state, State::Starting | State::Running);
-    stop_and_wait(app, runner);
+    // Süreç durdurulamadıysa sınak sürdürülmez (sonraki profil "zaten çalışıyor" hatasıyla düşerdi).
+    let mut stuck = stop_and_wait(app, runner).err();
+    if let Some(message) = &stuck {
+        report.error = Some(message.clone());
+    }
 
     let group_profiles = groups();
     for index in 0..report.rows.len() {
-        if cancel.load(Ordering::SeqCst) {
+        if stuck.is_some() || cancel.load(Ordering::SeqCst) {
             break;
         }
         report.rows[index].status = RowStatus::Active;
@@ -231,25 +289,24 @@ fn run(app: &AppHandle, probe: &Probe, runner: &Runner, mut report: Report, sett
 
         let row = &mut report.rows[index];
         match result {
-            Step::Done(Outcome::Ok { status, ms }) => {
-                row.status = RowStatus::Ok;
-                row.ms = Some(ms);
-                row.detail = Some(format!("HTTP {status}"));
-            }
-            Step::Done(Outcome::Fail { reason, ms }) => {
-                row.status = RowStatus::Fail;
-                row.ms = Some(ms);
-                row.detail = Some(reason);
-            }
-            Step::Done(Outcome::Cancelled) => {
-                row.status = RowStatus::Skipped;
-            }
+            Step::Done(outcome) => apply_outcome(row, outcome),
             Step::StartFailed(message) => {
                 row.status = RowStatus::Fail;
                 row.detail = Some("GoodbyeDPI başlatılamadı".into());
                 report.error = Some(message);
                 probe.set(app, &report);
                 break;
+            }
+            Step::StopFailed(outcome, message) => {
+                match outcome {
+                    Some(outcome) => apply_outcome(row, outcome),
+                    None => {
+                        row.status = RowStatus::Fail;
+                        row.detail = Some("GoodbyeDPI durdurulamadı".into());
+                    }
+                }
+                report.error = Some(message.clone());
+                stuck = Some(message);
             }
         }
         probe.set(app, &report);
@@ -265,10 +322,19 @@ fn run(app: &AppHandle, probe: &Probe, runner: &Runner, mut report: Report, sett
     report.recommended = recommend(&report.rows);
 
     // Önceki durumu geri yükle: kilidi aç, önceden çalışıyorduysa kayıtlı ayarlarla başlat.
-    stop_and_wait(app, runner);
+    if stuck.is_none() {
+        stuck = stop_and_wait(app, runner).err();
+        if let Some(message) = &stuck {
+            report.error.get_or_insert_with(|| message.clone());
+        }
+    }
     runner.set_locked(app, false);
-    if was_running {
-        let _ = crate::start_configured(app, Caller::User);
+    if was_running && stuck.is_none() {
+        // Başarısız başlatma (ör. site listesi açık ama boş) arayüz ve tepsiye hata olarak yansır.
+        restore_previous(
+            || crate::start_configured(app, Caller::User),
+            |message| runner.fail(app, message),
+        );
     }
     report.running = false;
     probe.set(app, &report);
@@ -278,6 +344,18 @@ enum Step {
     Done(Outcome),
     /// GoodbyeDPI hiç başlamadı (ör. sürücü hatası, başka kopya); sınak sürdürülmez.
     StartFailed(String),
+    /// Adım bitti ama GoodbyeDPI durdurulamadı (ölçüm sonucu varsa birlikte); sınak sürdürülmez.
+    StopFailed(Option<Outcome>, String),
+}
+
+/// Durdurma sonucunu adım sonucuyla birleştirir: durdurma başarısızsa sınak sürdürülemez.
+fn after_stop(step: Step, stopped: Result<(), String>) -> Step {
+    match (step, stopped) {
+        (step, Ok(())) => step,
+        (Step::Done(outcome), Err(message)) => Step::StopFailed(Some(outcome), message),
+        (Step::StartFailed(_), Err(message)) => Step::StopFailed(None, message),
+        (Step::StopFailed(outcome, _), Err(message)) => Step::StopFailed(outcome, message),
+    }
 }
 
 fn attempt(
@@ -309,8 +387,7 @@ fn attempt(
                 .unwrap_or_else(|| "GoodbyeDPI beklenmedik şekilde kapandı.".into()),
         ),
     };
-    stop_and_wait(app, runner);
-    step
+    after_stop(step, stop_and_wait(app, runner))
 }
 
 fn measure(address: &str, cancel: &AtomicBool) -> Step {
@@ -384,5 +461,103 @@ mod tests {
             r.status = RowStatus::Fail;
         }
         assert_eq!(recommend(&rows), None);
+    }
+
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn stop_succeeds_without_kill_when_process_exits() {
+        let calls = RefCell::new(Vec::new());
+        let r = escalate_stop(
+            || calls.borrow_mut().push("stop"),
+            || calls.borrow_mut().push("kill"),
+            |_| State::Idle,
+        );
+        assert!(r.is_ok());
+        assert_eq!(*calls.borrow(), vec!["stop"]);
+    }
+
+    #[test]
+    fn stop_clears_error_state_with_second_stop() {
+        let calls = RefCell::new(Vec::new());
+        let r = escalate_stop(
+            || calls.borrow_mut().push("stop"),
+            || calls.borrow_mut().push("kill"),
+            |_| State::Error,
+        );
+        assert!(r.is_ok());
+        assert_eq!(*calls.borrow(), vec!["stop", "stop"]);
+    }
+
+    #[test]
+    fn stop_escalates_to_kill_after_timeout() {
+        let calls = RefCell::new(Vec::new());
+        let waits = RefCell::new(Vec::new());
+        let n = Cell::new(0);
+        let r = escalate_stop(
+            || calls.borrow_mut().push("stop"),
+            || calls.borrow_mut().push("kill"),
+            |t| {
+                waits.borrow_mut().push(t);
+                n.set(n.get() + 1);
+                // İlk bekleme zaman aşımı (hâlâ durduruluyor), öldürmeden sonra Idle.
+                if n.get() == 1 {
+                    State::Stopping
+                } else {
+                    State::Idle
+                }
+            },
+        );
+        assert!(r.is_ok());
+        assert_eq!(*calls.borrow(), vec!["stop", "kill"]);
+        assert_eq!(*waits.borrow(), vec![STOP_TIMEOUT, KILL_TIMEOUT]);
+    }
+
+    #[test]
+    fn stop_reports_turkish_error_when_process_survives_kill() {
+        let kills = Cell::new(0);
+        let r = escalate_stop(|| {}, || kills.set(kills.get() + 1), |_| State::Running);
+        let err = r.unwrap_err();
+        assert_eq!(kills.get(), 1);
+        assert!(err.contains("durdurulamadı"), "{err}");
+        assert!(err.contains("goodbyedpi.exe"), "{err}");
+    }
+
+    #[test]
+    fn stop_failure_aborts_the_probe_step() {
+        let ok = Outcome::Ok { status: 200, ms: 5 };
+        let stopped = || Err("kapanmadı".to_string());
+        assert!(matches!(
+            after_stop(Step::Done(ok.clone()), Ok(())),
+            Step::Done(o) if o == ok
+        ));
+        assert!(matches!(
+            after_stop(Step::Done(ok.clone()), stopped()),
+            Step::StopFailed(Some(o), m) if o == ok && m == "kapanmadı"
+        ));
+        assert!(matches!(
+            after_stop(Step::StartFailed("x".into()), stopped()),
+            Step::StopFailed(None, m) if m == "kapanmadı"
+        ));
+        assert!(matches!(
+            after_stop(Step::StartFailed("x".into()), Ok(())),
+            Step::StartFailed(m) if m == "x"
+        ));
+    }
+
+    #[test]
+    fn restore_failure_is_reported_not_swallowed() {
+        let reported = RefCell::new(None);
+        restore_previous(
+            || Err::<(), _>("Site listesi açık ama listede alan adı yok.".to_string()),
+            |m| *reported.borrow_mut() = Some(m),
+        );
+        assert_eq!(
+            reported.borrow().as_deref(),
+            Some("Site listesi açık ama listede alan adı yok.")
+        );
+        let reported = RefCell::new(None);
+        restore_previous(|| Ok::<_, String>(1), |m| *reported.borrow_mut() = Some(m));
+        assert!(reported.borrow().is_none());
     }
 }

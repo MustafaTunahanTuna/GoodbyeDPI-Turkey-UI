@@ -620,15 +620,26 @@ pub fn load(dir: &Path) -> Loaded {
         }
     };
     match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
-        Ok(Value::Object(obj)) => from_object(&obj),
+        Ok(Value::Object(obj)) => {
+            let loaded = from_object(&obj);
+            if loaded.repaired {
+                backup_original(&path, dir);
+            }
+            loaded
+        }
         _ => {
-            let _ = fs::copy(&path, dir.join(format!("{SETTINGS_FILE}.bak")));
+            backup_original(&path, dir);
             Loaded {
                 settings: Settings::default(),
                 repaired: true,
             }
         }
     }
+}
+
+/// Onarılan/ayrıştırılamayan dosyanın orijinalini `settings.json.bak` olarak saklar.
+fn backup_original(path: &Path, dir: &Path) {
+    let _ = fs::copy(path, dir.join(format!("{SETTINGS_FILE}.bak")));
 }
 
 /// Alan alan okur: türü bozuk alan varsayılana döner, diğerleri korunur.
@@ -652,6 +663,13 @@ fn from_object(obj: &Map<String, Value>) -> Loaded {
         }
         if errors.keys().any(|k| k.starts_with("dns.")) {
             settings.dns.mode = DnsMode::Yandex;
+            // Geçersiz değerler dosyada kalmasın: Özel DNS'e dönünce temiz alan görülsün.
+            if errors.keys().any(|k| k.starts_with("dns.v4.")) {
+                settings.dns.v4 = DnsServer::default();
+            }
+            if errors.keys().any(|k| k.starts_with("dns.v6.")) {
+                settings.dns.v6 = None;
+            }
         }
         settings
             .site_list
@@ -1034,6 +1052,55 @@ mod tests {
 
         fs::write(dir.join(SETTINGS_FILE), r#"{"profile":"yok"}"#).unwrap();
         assert_eq!(load(&dir).settings.profile, DEFAULT_PROFILE);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn field_repair_backs_up_original_but_clean_file_does_not() {
+        let dir = temp_dir("repair-bak");
+        let original = r#"{"profile":"yok"}"#;
+        fs::write(dir.join(SETTINGS_FILE), original).unwrap();
+        let loaded = load(&dir);
+        assert!(loaded.repaired);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.json.bak")).unwrap(),
+            original
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = temp_dir("clean-nobak");
+        save(&dir, &Settings::default()).unwrap();
+        let loaded = load(&dir);
+        assert!(!loaded.repaired);
+        assert!(!dir.join("settings.json.bak").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repair_resets_invalid_custom_dns_values() {
+        let dir = temp_dir("dns-repair");
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dns":{"mode":"custom","v4":{"addr":"1.1.1","port":0},
+               "v6":{"addr":"zz::1","port":70000}}}"#,
+        )
+        .unwrap();
+        let s = load(&dir).settings;
+        assert_eq!(s.dns, DnsSettings::default());
+        assert_eq!(s.dns.v4, DnsServer::default());
+        assert_eq!(s.dns.v6, None);
+
+        // Yalnız IPv6 geçersizse geçerli IPv4 korunur.
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dns":{"mode":"custom","v4":{"addr":"9.9.9.9","port":53},
+               "v6":{"addr":"zz::1","port":53}}}"#,
+        )
+        .unwrap();
+        let s = load(&dir).settings;
+        assert_eq!(s.dns.mode, DnsMode::Yandex);
+        assert_eq!(s.dns.v4.addr, "9.9.9.9");
+        assert_eq!(s.dns.v6, None);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -296,6 +296,14 @@ impl Runner {
         snap
     }
 
+    /// Süreç hâlâ tutuluyorsa hemen öldürür (durum geçişini izleyici yapar). Süreç yoksa etkisiz.
+    pub fn force_kill(&self) {
+        let g = self.lock();
+        if let Some(child) = g.child.as_ref() {
+            let _ = child.kill();
+        }
+    }
+
     /// Süreç başlatılmadan önce oluşan bir hatayı (ör. geçersiz ayar) hata durumu olarak yayar.
     /// Yalnız Idle/Error iken; çalışan süreci etkilemez.
     pub fn fail(&self, app: &AppHandle, message: String) {
