@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>GoodbyeDPI</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main class="panel" data-state="idle">
+      <header class="head">
+        <p class="profile">Türkiye profili</p>
+      </header>
+
+      <section class="rig">
+        <button
+          id="toggle"
+          class="switch"
+          type="button"
+          role="switch"
+          aria-checked="false"
+          aria-label="GoodbyeDPI'ı başlat"
+        >
+          <span class="track" aria-hidden="true">
+            <svg class="mark mark-on" viewBox="0 0 12 20" width="12" height="20">
+              <line x1="6" y1="2" x2="6" y2="18" />
+            </svg>
+            <svg class="mark mark-off" viewBox="0 0 20 20" width="20" height="20">
+              <circle cx="10" cy="10" r="6.5" />
+            </svg>
+            <span class="thumb"></span>
+          </span>
+        </button>
+      </section>
+
+      <section class="readout" aria-live="polite">
+        <div class="state-row">
+          <span class="lamp" aria-hidden="true"></span>
+          <p id="status" class="status">Kapalı</p>
+        </div>
+        <p id="hint" class="hint">Başlatmak için anahtarı yukarı itin.</p>
+        <p id="uptime-row" class="uptime-row" hidden>
+          <span class="uptime-label">Çalışma süresi</span>
+          <span id="uptime" class="uptime mono">00:00:00</span>
+        </p>
+        <div id="error" class="error" role="alert" hidden>
+          <p id="error-message" class="error-message"></p>
+          <pre id="error-detail" class="error-detail mono" hidden></pre>
+        </div>
+      </section>
+
+      <dl class="tech">
+        <div class="tech-item">
+          <dt>DNS</dt>
+          <dd id="tech-dns" class="mono">77.88.8.8:1253</dd>
+        </div>
+        <div class="tech-item">
+          <dt>Mod</dt>
+          <dd id="tech-mode" class="mono">-5 --set-ttl 5</dd>
+        </div>
+      </dl>
+    </main>
+  </body>
+</html>

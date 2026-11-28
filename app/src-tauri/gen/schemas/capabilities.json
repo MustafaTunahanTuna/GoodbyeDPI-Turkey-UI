@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Ana pencere için temel izinler (olay dinleme dahil).","local":true,"windows":["main"],"permissions":["core:default"]}}

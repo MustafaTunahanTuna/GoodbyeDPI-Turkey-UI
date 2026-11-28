@@ -1,0 +1,8 @@
+# tauri-build, uygulama manifestini (requireAdministrator dahil) test ikilileri de dahil
+# TUM hedeflere gomer. Bu yuzden yonetici olmayan bir terminalde `cargo test` test exe'sini
+# hic baslatamaz (os error 740). __COMPAT_LAYER=RunAsInvoker, cargo'nun baslattigi sureclerde
+# (cargo test / cargo run / tauri dev) yukseltme istegini yok sayar; surec ust surecin
+# yetkisiyle calisir. Yonetici terminalinden calistirildiginda davranis degismez.
+# Kurulan uygulamayi (NSIS) ve derleme ciktisini ETKILEMEZ.
+[env]
+__COMPAT_LAYER = "RunAsInvoker"

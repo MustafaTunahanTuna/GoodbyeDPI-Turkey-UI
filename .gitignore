@@ -6,3 +6,9 @@ macos/bin/
 macos/third_party/byedpi/
 macos/launchd/com.cagritaskn.goodbyedpi-turkey.plist
 .DS_Store
+
+# GoodbyeDPI-Turkey-UI (app/)
+app/node_modules
+app/dist
+app/src-tauri/target
+!app/src-tauri/resources/**/*.exe

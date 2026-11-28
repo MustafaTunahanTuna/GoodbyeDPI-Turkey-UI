@@ -1,0 +1,22 @@
+﻿GoodbyeDPI binary provenance
+Source repo   : https://github.com/cagritaskn/GoodbyeDPI-Turkey (upstream of this fork)
+Release tag   : release-0.2.3rc3-turkey ("Release GoodbyeDPI-Turkey v0.2.3rc3", published 2024-10-11T10:31:46Z, not a prerelease)
+Asset         : goodbyedpi-0.2.3rc3-turkey.zip (308802 bytes)
+Asset URL     : https://github.com/cagritaskn/GoodbyeDPI-Turkey/releases/download/release-0.2.3rc3-turkey/goodbyedpi-0.2.3rc3-turkey.zip
+Zip SHA256    : B1F93B2E9434D93C5321275C4A3D0A87F3B822C552ECEABDBEB1610C879E1863
+GitHub digest : none (release API returns no digest for this asset)
+Extracted from zip paths: x86_64/* and licenses/*
+Versions      : GoodbyeDPI 0.2.3rc3 (matches src/ in this repo), WinDivert 2.2 (service name "WinDivert")
+Error format  : exe contains "Error opening filter: %d %s" and "Filter activated, GoodbyeDPI is now running!"
+
+SHA256 of files in x86_64/:
+8D412B094BB9C137FF25BA9A794D1122ECC84BB776DEBFF6C249723A13CC31CD  goodbyedpi.exe (101888 bytes, not Authenticode-signed)
+6110BFA44667405179C3E15E12AF1B62037E447ED59B054B19042032995E6C7E  WinDivert.dll (47104 bytes, not Authenticode-signed)
+E69B5BA3F0CD6CFB2983E442636E7F0B342B61B15264B0328317D4559C82CF50  WinDivert64.sys (92120 bytes, Authenticode Valid: Cloudveil Technology Inc.)
+E03BA41D7FAB20700769FE4118BAB50D800CB74F990353A05D2F5FFF1C228363  LICENSE-goodbyedpi.txt (11558 bytes)
+E5453B2E71E4C4DCDB89A2539655ADD3A63202521CF3012B768E8BFEDA199312  LICENSE-windivert.txt (40941 bytes)
+EC5F8E03FCCB3842CC62AD79EA5F6F6058988E2721A3E6566E8FB72786D485C4  LICENSE-getline.txt (1517 bytes)
+D3C6556E48104C31E3E0C62238C749C2A09CA79EE87DA50B9CD29C6C9027D57D  LICENSE-uthash.txt (1141 bytes)
+
+The three x86_64 binaries are byte-identical (same SHA256) to an independent
+GoodbyeDPI-Turkey 0.2.3rc3 installation (goodbyedpi-0.2.3rc3-turkey\x86_64\).
